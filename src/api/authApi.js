@@ -17,7 +17,7 @@ export const logoutUser = async () => {
 
 export const getCurrentUser = async () => {
   const response = await api.get("/auth/profile");
-  return response.data;
+  return response.data.data;
 };
 
 export const updateProfile = async (data) => {

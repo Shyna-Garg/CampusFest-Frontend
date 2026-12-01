@@ -13,13 +13,13 @@ const ProfileCard = ({
 
   if (!user) return null;
 
-  const joinDate = new Date(
-    user.createdAt
-  ).toLocaleDateString("en-IN", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  });
+  const joinDate = user.createdAt
+  ? new Date(user.createdAt).toLocaleDateString("en-IN", {
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    })
+  : "Not available";
 
   return (
     <div className="rounded-2xl bg-white p-8 shadow-lg">
@@ -29,7 +29,7 @@ const ProfileCard = ({
       <div className="flex flex-col items-center">
 
         <div className="flex h-28 w-28 items-center justify-center rounded-full bg-indigo-600 text-5xl font-bold text-white">
-          {user.username.charAt(0).toUpperCase()}
+          {user.username?.charAt(0).toUpperCase() || "U"}
         </div>
 
         <h2 className="mt-5 text-2xl font-bold">

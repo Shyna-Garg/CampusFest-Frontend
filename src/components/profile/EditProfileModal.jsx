@@ -6,11 +6,7 @@ import { toast } from "react-toastify";
 import { updateProfile } from "../../api/authApi";
 import useAuth from "../../hooks/useAuth";
 
-const EditProfileModal = ({
-  isOpen,
-  onClose,
-  user,
-}) => {
+const EditProfileModal = ({ isOpen, onClose, user }) => {
   const { setUser } = useAuth();
 
   const [loading, setLoading] = useState(false);
@@ -23,48 +19,57 @@ const EditProfileModal = ({
   } = useForm();
 
   useEffect(() => {
-    if (user) {
+    if (isOpen && user) {
       reset({
-        username: user.username,
-        email: user.email,
+        username: user.username || "",
+        email: user.email || "",
       });
     }
-  }, [user, reset]);
+  }, [isOpen, user, reset]);
 
   if (!isOpen) return null;
 
   const onSubmit = async (data) => {
-    try {
-      setLoading(true);
+  if (loading) return;
 
-      const response = await updateProfile(data);
+  try {
+    setLoading(true);
 
-      // Update global auth state
-      setUser(response.data);
+    const response = await updateProfile({
+      username: data.username.trim(),
+      email: data.email.trim().toLowerCase(),
+    });
 
-      toast.success(response.message);
-
-      onClose();
-    } catch (error) {
-      toast.error(
-        error.response?.data?.message ||
-          "Failed to update profile"
-      );
-    } finally {
-      setLoading(false);
+    if (!response.success || !response.data?._id) {
+      throw new Error("Invalid profile response");
     }
-  };
+
+    // Update global authentication state
+    setUser(response.data);
+
+    toast.success(
+      response.message || "Profile updated successfully"
+    );
+
+    onClose();
+
+  } catch (error) {
+    toast.error(
+      error.response?.data?.message ||
+        "Failed to update profile"
+    );
+  } finally {
+    setLoading(false);
+  }
+};
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
       <div className="w-full max-w-lg rounded-2xl bg-white shadow-xl">
-
         {/* Header */}
 
         <div className="flex items-center justify-between border-b p-6">
-          <h2 className="text-2xl font-bold">
-            Edit Profile
-          </h2>
+          <h2 className="text-2xl font-bold">Edit Profile</h2>
 
           <button
             onClick={onClose}
@@ -76,16 +81,11 @@ const EditProfileModal = ({
 
         {/* Form */}
 
-        <form
-          onSubmit={handleSubmit(onSubmit)}
-          className="space-y-5 p-6"
-        >
+        <form onSubmit={handleSubmit(onSubmit)} className="space-y-5 p-6">
           {/* Username */}
 
           <div>
-            <label className="mb-2 block font-medium">
-              Username
-            </label>
+            <label className="mb-2 block font-medium">Username</label>
 
             <input
               type="text"
@@ -109,9 +109,7 @@ const EditProfileModal = ({
           {/* Email */}
 
           <div>
-            <label className="mb-2 block font-medium">
-              Email
-            </label>
+            <label className="mb-2 block font-medium">Email</label>
 
             <input
               type="email"
@@ -150,10 +148,7 @@ const EditProfileModal = ({
             >
               {loading ? (
                 <>
-                  <Loader2
-                    size={18}
-                    className="animate-spin"
-                  />
+                  <Loader2 size={18} className="animate-spin" />
                   Saving...
                 </>
               ) : (

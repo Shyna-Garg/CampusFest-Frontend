@@ -10,6 +10,7 @@ import { useState } from "react";
 
 const Profile = () => {
   const { user, loading } = useAuth();
+  console.log("Profile User Data:", user);
 
   const [isEditOpen, setIsEditOpen] = useState(false);
 

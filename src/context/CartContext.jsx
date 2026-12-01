@@ -1,4 +1,13 @@
-import { createContext, useCallback, useEffect, useState } from "react";
+
+import {
+  createContext,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+
+import useAuth from "../hooks/useAuth";
 
 import {
   getCart,
@@ -10,53 +19,177 @@ import {
 const CartContext = createContext();
 
 export const CartProvider = ({ children }) => {
-  const [cart, setCart] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const { user, loading: authLoading } = useAuth();
+
+  const userId = user?._id || user?.id || null;
+
+  const [cartState, setCartState] = useState({
+    userId: null,
+    products: [],
+    loading: true,
+    error: null,
+  });
+
+  const requestIdRef = useRef(0);
+  const activeUserRef = useRef(null);
+
+  // ==========================================
+  // DERIVED CART STATE
+  // ==========================================
+
+  const isCurrentUser =
+    !authLoading &&
+    !!userId &&
+    cartState.userId === userId;
+
+  const cart = isCurrentUser
+    ? cartState.products
+    : [];
+
+  const loading =
+    authLoading ||
+    (!!userId &&
+      (!isCurrentUser || cartState.loading));
+
+  const error = isCurrentUser
+    ? cartState.error
+    : null;
 
   // ==========================================
   // FETCH CART
   // ==========================================
 
-  const loadCart = useCallback(() => getCart()
-    .then((response) => {
-      console.log("GET CART RESPONSE:", response);
-      setCart(response?.data?.products || []);
-    })
-    .catch((error) => {
-      console.error("Fetch Cart Error:", error);
-      setCart([]);
-    })
-    .finally(() => setLoading(false)), []);
+  const loadCart = useCallback(async () => {
+    if (
+      !userId ||
+      activeUserRef.current !== userId
+    ) {
+      return;
+    }
 
-  const fetchCart = () => {
-    setLoading(true);
-    return loadCart();
-  };
+    const requestId = ++requestIdRef.current;
+
+    try {
+      const response = await getCart();
+
+      if (
+        requestId !== requestIdRef.current ||
+        activeUserRef.current !== userId
+      ) {
+        return;
+      }
+
+      const products = response?.data?.products;
+
+      if (!Array.isArray(products)) {
+        throw new Error("Invalid cart response");
+      }
+
+      setCartState({
+        userId,
+        products,
+        loading: false,
+        error: null,
+      });
+
+      return response;
+
+    } catch (error) {
+      if (
+        requestId !== requestIdRef.current ||
+        activeUserRef.current !== userId
+      ) {
+        return;
+      }
+
+      console.error("Fetch Cart Error:", error);
+
+      setCartState((previous) => ({
+        userId,
+        products:
+          previous.userId === userId
+            ? previous.products
+            : [],
+        loading: false,
+        error:
+          error.response?.data?.message ||
+          "Unable to fetch cart",
+      }));
+    }
+  }, [userId]);
 
   // ==========================================
-  // INITIAL CART LOAD
+  // MANUAL CART REFRESH
+  // ==========================================
+
+  const fetchCart = useCallback(() => {
+    if (
+      !userId ||
+      activeUserRef.current !== userId
+    ) {
+      return;
+    }
+
+    setCartState((previous) => ({
+      userId,
+      products:
+        previous.userId === userId
+          ? previous.products
+          : [],
+      loading: true,
+      error: null,
+    }));
+
+    return loadCart();
+  }, [userId, loadCart]);
+
+  // ==========================================
+  // AUTHENTICATION SYNCHRONIZATION
   // ==========================================
 
   useEffect(() => {
+    requestIdRef.current += 1;
+
+    activeUserRef.current = null;
+
+    if (authLoading || !userId) {
+      return;
+    }
+
+    activeUserRef.current = userId;
+
     loadCart();
-  }, [loadCart]);
+
+    return () => {
+      requestIdRef.current += 1;
+      activeUserRef.current = null;
+    };
+  }, [userId, authLoading, loadCart]);
 
   // ==========================================
   // ADD TO CART
   // ==========================================
 
-  const addToCart = async (productId, quantity = 1) => {
+  const addToCart = async (
+    productId,
+    quantity = 1
+  ) => {
     try {
+      if (!userId) {
+        throw new Error(
+          "Please login to add items to cart"
+        );
+      }
+
       const response = await addToCartApi({
         productId,
         quantity,
       });
 
-      console.log("ADD TO CART RESPONSE:", response);
-
       await fetchCart();
 
       return response;
+
     } catch (error) {
       console.error("Add To Cart Error:", error);
       throw error;
@@ -67,24 +200,40 @@ export const CartProvider = ({ children }) => {
   // UPDATE QUANTITY
   // ==========================================
 
-  const updateQuantity = async (productId, quantity) => {
+  const updateQuantity = async (
+    productId,
+    quantity
+  ) => {
     try {
-      if (quantity < 1) {
+      if (!userId) {
+        throw new Error(
+          "Please login to update your cart"
+        );
+      }
+
+      if (
+        !Number.isInteger(quantity) ||
+        quantity < 1
+      ) {
         return;
       }
 
-      const response = await updateCartQuantityApi(
-        productId,
-        quantity
-      );
-
-      console.log("UPDATE CART RESPONSE:", response);
+      const response =
+        await updateCartQuantityApi(
+          productId,
+          quantity
+        );
 
       await fetchCart();
 
       return response;
+
     } catch (error) {
-      console.error("Update Quantity Error:", error);
+      console.error(
+        "Update Quantity Error:",
+        error
+      );
+
       throw error;
     }
   };
@@ -94,26 +243,14 @@ export const CartProvider = ({ children }) => {
   // ==========================================
 
   const increaseQuantity = async (item) => {
-    try {
-      if (!item || !item.productId) {
-        throw new Error("Invalid cart item");
-      }
-
-      const productId = item.productId._id;
-
-      const newQuantity = item.quantity + 1;
-
-      console.log("Increasing quantity:", {
-        productId,
-        oldQuantity: item.quantity,
-        newQuantity,
-      });
-
-      return await updateQuantity(productId, newQuantity);
-    } catch (error) {
-      console.error("Increase Quantity Error:", error);
-      throw error;
+    if (!item?.productId?._id) {
+      throw new Error("Invalid cart item");
     }
+
+    return updateQuantity(
+      item.productId._id,
+      Number(item.quantity) + 1
+    );
   };
 
   // ==========================================
@@ -121,30 +258,18 @@ export const CartProvider = ({ children }) => {
   // ==========================================
 
   const decreaseQuantity = async (item) => {
-    try {
-      if (!item || !item.productId) {
-        throw new Error("Invalid cart item");
-      }
-
-      if (item.quantity <= 1) {
-        return;
-      }
-
-      const productId = item.productId._id;
-
-      const newQuantity = item.quantity - 1;
-
-      console.log("Decreasing quantity:", {
-        productId,
-        oldQuantity: item.quantity,
-        newQuantity,
-      });
-
-      return await updateQuantity(productId, newQuantity);
-    } catch (error) {
-      console.error("Decrease Quantity Error:", error);
-      throw error;
+    if (!item?.productId?._id) {
+      throw new Error("Invalid cart item");
     }
+
+    if (Number(item.quantity) <= 1) {
+      return;
+    }
+
+    return updateQuantity(
+      item.productId._id,
+      Number(item.quantity) - 1
+    );
   };
 
   // ==========================================
@@ -153,15 +278,21 @@ export const CartProvider = ({ children }) => {
 
   const removeItem = async (productId) => {
     try {
-      const response = await removeFromCartApi(productId);
+      if (!userId) {
+        throw new Error(
+          "Please login to update your cart"
+        );
+      }
 
-      console.log("REMOVE CART RESPONSE:", response);
+      const response =
+        await removeFromCartApi(productId);
 
       await fetchCart();
 
       return response;
+
     } catch (error) {
-      console.error("Remove Item Error:", error);
+      console.error("Remove Cart Error:", error);
       throw error;
     }
   };
@@ -171,8 +302,11 @@ export const CartProvider = ({ children }) => {
   // ==========================================
 
   const cartTotal = cart.reduce((total, item) => {
-    const price = Number(item?.productId?.price) || 0;
-    const quantity = Number(item?.quantity) || 0;
+    const price =
+      Number(item?.productId?.price) || 0;
+
+    const quantity =
+      Number(item?.quantity) || 0;
 
     return total + price * quantity;
   }, 0);
@@ -194,6 +328,7 @@ export const CartProvider = ({ children }) => {
       value={{
         cart,
         loading,
+        error,
 
         fetchCart,
 
